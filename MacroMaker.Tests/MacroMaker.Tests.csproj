@@ -1,1 +1,27 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><Compile Include="../MacroMaker/Models.cs" Link="Models.cs"/><Compile Include="../MacroMaker/MacroStore.cs" Link="MacroStore.cs"/></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- Seules les classes sans dépendance à WPF/Windows sont testées : le projet se compile aussi sous Linux -->
+  <ItemGroup>
+    <Compile Include="../MacroMaker/Models/*.cs" LinkBase="Models" />
+    <Compile Include="../MacroMaker/Storage/MacroStore.cs" Link="Storage/MacroStore.cs" />
+    <Compile Include="../MacroMaker/Input/KeyChord.cs" Link="Input/KeyChord.cs" />
+  </ItemGroup>
+
+</Project>
