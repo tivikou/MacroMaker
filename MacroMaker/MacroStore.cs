@@ -1,0 +1,4 @@
+using System.Text.Json;
+using System.IO;
+namespace MacroMaker;
+public sealed class MacroStore { readonly string path; public MacroStore(string? filePath=null){path=filePath??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MacroMaker","macros.json");} static readonly JsonSerializerOptions opts=new(){WriteIndented=true}; public List<MacroDefinition> Load(){ if(!File.Exists(path))return new(); try{return JsonSerializer.Deserialize<List<MacroDefinition>>(File.ReadAllText(path),opts)??new();}catch(JsonException){throw new InvalidDataException("Le fichier de macros est illisible. Il n'a pas été remplacé.");}} public void Save(IEnumerable<MacroDefinition> macros){Directory.CreateDirectory(Path.GetDirectoryName(path)!);var tmp=path+".tmp";File.WriteAllText(tmp,JsonSerializer.Serialize(macros,opts));File.Move(tmp,path,true);} }
