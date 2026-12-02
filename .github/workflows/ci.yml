@@ -1,0 +1,18 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    # Windows : l'application WPF et SendInput/RegisterHotKey n'existent que là
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build MacroMaker.slnx -c Release
+      - run: dotnet test MacroMaker.Tests -c Release --no-build

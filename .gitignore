@@ -1,0 +1,14 @@
+# Sorties de build
+bin/
+obj/
+publish/
+
+# IDE / outils
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Résultats de tests
+TestResults/

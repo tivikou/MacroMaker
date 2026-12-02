@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="MacroMaker/MacroMaker.csproj" />
+  <Project Path="MacroMaker.Tests/MacroMaker.Tests.csproj" />
+</Solution>
