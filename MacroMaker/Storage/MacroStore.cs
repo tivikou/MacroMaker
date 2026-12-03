@@ -1,3 +1,4 @@
+using System.IO; // retiré des using implicites par les projets WPF
 using System.Text.Json;
 
 namespace MacroMaker;

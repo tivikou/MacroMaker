@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Threading; // retiré des using implicites par les projets WPF
+using System.Threading.Tasks;
 using static MacroMaker.NativeMethods;
 
 namespace MacroMaker;

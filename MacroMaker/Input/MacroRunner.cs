@@ -1,3 +1,6 @@
+using System.Threading; // retiré des using implicites par les projets WPF
+using System.Threading.Tasks;
+
 namespace MacroMaker;
 
 /// <summary>Exécute une macro action par action ; peut être interrompue à tout moment.</summary>
