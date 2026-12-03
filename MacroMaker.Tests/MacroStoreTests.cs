@@ -82,6 +82,54 @@ public sealed class MacroStoreTests : IDisposable
     }
 
     [Fact]
+    public void Enabled_and_swallow_options_round_trip()
+    {
+        var macro = new MacroDefinition { Name = "B", Enabled = false, SwallowTrigger = true };
+
+        _store.Save(new[] { macro });
+        MacroDefinition loaded = Assert.Single(_store.Load());
+
+        Assert.False(loaded.Enabled);
+        Assert.True(loaded.SwallowTrigger);
+    }
+
+    [Fact]
+    public void Files_written_before_these_options_existed_load_as_enabled_without_blocking()
+    {
+        File.WriteAllText(_file, """[{"Name":"Ancienne","Shortcut":"Ctrl+Alt+A"}]""");
+
+        MacroDefinition loaded = Assert.Single(_store.Load());
+
+        Assert.True(loaded.Enabled);
+        Assert.False(loaded.SwallowTrigger);
+    }
+
+    [Fact]
+    public void Mouse_actions_round_trip()
+    {
+        var macro = new MacroDefinition { Actions = { new MacroAction { Kind = ActionKind.Mouse, Value = "MouseMiddle" } } };
+
+        _store.Save(new[] { macro });
+        MacroAction action = Assert.Single(Assert.Single(_store.Load()).Actions);
+
+        Assert.Equal(ActionKind.Mouse, action.Kind);
+        Assert.Equal("MouseMiddle", action.Value);
+    }
+
+    [Fact]
+    public void Runtime_state_is_not_written_to_the_file()
+    {
+        var macro = new MacroDefinition { IsRunning = true, Problem = "x" };
+
+        _store.Save(new[] { macro });
+        string json = File.ReadAllText(_file);
+
+        Assert.DoesNotContain("IsRunning", json);
+        Assert.DoesNotContain("Problem", json);
+        Assert.DoesNotContain("StateText", json);
+    }
+
+    [Fact]
     public void Duplicate_copies_actions_independently_and_drops_the_shortcut()
     {
         var original = new MacroDefinition

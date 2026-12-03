@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace MacroMaker;
 
@@ -18,10 +19,24 @@ public partial class MainWindow : Window
     /// <summary>Délai avant un test, pour avoir le temps de cliquer dans l'application cible.</summary>
     private const int TestCountdownSeconds = 3;
 
+    private static readonly Brush ActiveBrush = Frozen(Color.FromRgb(0xD1, 0xFA, 0xDF));
+    private static readonly Brush PausedBrush = Frozen(Color.FromRgb(0xFE, 0xF0, 0xC7));
+
+    private static readonly (string Label, string Value)[] MouseButtons =
+    {
+        ("Clic gauche", "MouseLeft"),
+        ("Clic droit", "MouseRight"),
+        ("Clic milieu (molette)", "MouseMiddle"),
+        ("Bouton latéral 4 (précédent)", "Mouse4"),
+        ("Bouton latéral 5 (suivant)", "Mouse5"),
+    };
+
     private readonly MacroStore _store = new();
     private readonly ObservableCollection<MacroDefinition> _macros = new();
     private readonly MacroRunner _runner = new();
-    private HotkeyService? _hotkeys;
+    private readonly TriggerEngine _engine = new(IsPhysicallyDown);
+    private GlobalInputHook? _hook;
+    private bool _masterEnabled = true;
     private bool _isLoadingSelection;
     private bool _isDirty;
 
@@ -29,10 +44,17 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        LoadMacros();
         MacroList.ItemsSource = _macros;
+        LoadMacros();
         if (_macros.Count == 0) CreateMacro();
+        else MacroList.SelectedIndex = 0;
+
+        SetMasterEnabled(true);
         SetDirty(false);
+
+        // Pendant la saisie d'un raccourci, rien ne doit se déclencher (« Ctrl » tapé à moitié, par exemple).
+        ShortcutBox.GotKeyboardFocus += (_, _) => _engine.IsSuspended = true;
+        ShortcutBox.LostKeyboardFocus += (_, _) => _engine.IsSuspended = false;
 
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -40,13 +62,25 @@ public partial class MainWindow : Window
 
     private MacroDefinition? CurrentMacro => MacroList.SelectedItem as MacroDefinition;
 
+    private static Brush Frozen(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>État réel d'une touche, pour oublier un relâchement que le hook n'aurait pas reçu.</summary>
+    private static bool IsPhysicallyDown(ushort virtualKey) =>
+        (NativeMethods.GetAsyncKeyState(virtualKey) & 0x8000) != 0
+        || (virtualKey == KeyChord.VkWin && (NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0);
+
     // ---------------------------------------------------------------- cycle de vie
 
     private void LoadMacros()
     {
         try
         {
-            foreach (MacroDefinition macro in _store.Load()) _macros.Add(macro);
+            foreach (MacroDefinition macro in _store.Load()) AddMacro(macro);
         }
         catch (Exception ex)
         {
@@ -56,8 +90,18 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        List<string> problems = RegisterHotkeys();
-        if (problems.Count > 0) ShowStatus("Raccourcis non activés :\n" + string.Join("\n", problems));
+        try
+        {
+            _hook = new GlobalInputHook(_engine);
+        }
+        catch (Exception ex)
+        {
+            ShowStatus(ex.Message);
+        }
+
+        RebuildBindings();
+        string problems = DescribeProblems();
+        if (problems.Length > 0) ShowStatus(problems);
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)
@@ -76,7 +120,7 @@ public partial class MainWindow : Window
         }
 
         _runner.Stop();
-        _hotkeys?.Dispose();
+        _hook?.Dispose();
     }
 
     private void SetDirty(bool dirty)
@@ -87,13 +131,52 @@ public partial class MainWindow : Window
 
     private void ShowStatus(string message) => StatusText.Text = message;
 
+    // ---------------------------------------------------------------- activation générale
+
+    private void Master_Click(object sender, RoutedEventArgs e)
+    {
+        SetMasterEnabled(!_masterEnabled);
+        ShowStatus(_masterEnabled
+            ? "Macros réactivées."
+            : "Toutes les macros sont suspendues (l'arrêt d'urgence reste actif).");
+    }
+
+    /// <summary>Suspend ou réactive le déclenchement de toutes les macros, sans toucher à leur état « activée ».</summary>
+    private void SetMasterEnabled(bool enabled)
+    {
+        _masterEnabled = enabled;
+        if (!enabled) _runner.Stop();
+
+        foreach (MacroDefinition macro in _macros) macro.IsPaused = !enabled;
+
+        MasterButton.Content = enabled ? "●  Macros actives" : "○  Macros en pause";
+        MasterButton.Background = enabled ? ActiveBrush : PausedBrush;
+    }
+
     // ---------------------------------------------------------------- liste des macros
+
+    private void AddMacro(MacroDefinition macro)
+    {
+        macro.IsPaused = !_masterEnabled;
+        macro.PropertyChanged += OnMacroChanged;
+        _macros.Add(macro);
+    }
 
     private void CreateMacro()
     {
         var macro = new MacroDefinition();
-        _macros.Add(macro);
+        AddMacro(macro);
         MacroList.SelectedItem = macro;
+    }
+
+    /// <summary>L'activation et le blocage de la touche s'appliquent immédiatement (et se sauvent avec Enregistrer).</summary>
+    private void OnMacroChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MacroDefinition.Enabled) or nameof(MacroDefinition.SwallowTrigger))
+        {
+            SetDirty(true);
+            RebuildBindings();
+        }
     }
 
     private void MacroList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -103,6 +186,7 @@ public partial class MainWindow : Window
         NameBox.Text = macro?.Name ?? "";
         ShortcutBox.Text = macro?.Shortcut ?? "";
         ActionList.ItemsSource = macro?.Actions;
+        DetailsPanel.DataContext = macro; // alimente l'interrupteur, la case « bloquer » et le voyant
         _isLoadingSelection = false;
     }
 
@@ -113,6 +197,8 @@ public partial class MainWindow : Window
         macro.Name = NameBox.Text;
         macro.Shortcut = ShortcutBox.Text;
         SetDirty(true);
+
+        if (ReferenceEquals(sender, ShortcutBox)) RebuildBindings();
     }
 
     private void New_Click(object sender, RoutedEventArgs e)
@@ -126,7 +212,7 @@ public partial class MainWindow : Window
         if (CurrentMacro is not { } macro) return;
 
         MacroDefinition copy = macro.Duplicate();
-        _macros.Add(copy);
+        AddMacro(copy);
         MacroList.SelectedItem = copy;
         SetDirty(true);
     }
@@ -141,19 +227,40 @@ public partial class MainWindow : Window
         if (answer != MessageBoxResult.Yes) return;
 
         int index = MacroList.SelectedIndex;
+        macro.PropertyChanged -= OnMacroChanged;
         _macros.Remove(macro);
         if (_macros.Count == 0) CreateMacro();
         MacroList.SelectedIndex = Math.Min(index, _macros.Count - 1);
         SetDirty(true);
+        RebuildBindings(); // son raccourci est libéré
     }
 
     // ---------------------------------------------------------------- actions d'une macro
 
     private void AddKey_Click(object sender, RoutedEventArgs e) =>
-        AddValueAction(ActionKind.Key, "Touche ou combinaison (ex. A, Enter, F1, Ctrl+C) :");
+        AddValueAction(ActionKind.Key, "Touche ou combinaison (ex. A, Enter, F1, Ctrl+C, ou un modificateur seul comme Shift) :");
 
     private void AddText_Click(object sender, RoutedEventArgs e) =>
         AddValueAction(ActionKind.Text, "Texte à saisir :");
+
+    private void AddMouse_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentMacro is not { } macro) return;
+
+        var menu = new ContextMenu { PlacementTarget = (UIElement)sender };
+        foreach ((string label, string value) in MouseButtons)
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) =>
+            {
+                macro.Actions.Add(new MacroAction { Kind = ActionKind.Mouse, Value = value });
+                SetDirty(true);
+            };
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
+    }
 
     private void AddPause_Click(object sender, RoutedEventArgs e)
     {
@@ -190,7 +297,12 @@ public partial class MainWindow : Window
         }
         else
         {
-            string prompt = action.Kind == ActionKind.Key ? "Touche ou combinaison :" : "Texte :";
+            string prompt = action.Kind switch
+            {
+                ActionKind.Key => "Touche ou combinaison :",
+                ActionKind.Mouse => "Bouton (MouseLeft, MouseRight, MouseMiddle, Mouse4, Mouse5), avec ou sans modificateurs (Ctrl+MouseLeft) :",
+                _ => "Texte :",
+            };
             string input = Ask(prompt, "Modifier l'action", action.Value);
             if (input.Length == 0 || !IsValidAction(action.Kind, input)) return;
 
@@ -232,17 +344,28 @@ public partial class MainWindow : Window
     /// <summary>Une touche invalide est refusée dès la saisie plutôt qu'à l'exécution.</summary>
     private static bool IsValidAction(ActionKind kind, string value)
     {
-        if (kind != ActionKind.Key) return true;
-        if (KeyChord.TryParse(value, requireModifier: false, out _, out string error)) return true;
+        if (kind is not (ActionKind.Key or ActionKind.Mouse)) return true;
 
-        MessageBox.Show(error, "Touche invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
-        return false;
+        if (!KeyChord.TryParse(value, isTrigger: false, out KeyChord? chord, out string error))
+        {
+            MessageBox.Show(error, "Touche invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        if (kind == ActionKind.Mouse && !chord.IsMouse)
+        {
+            MessageBox.Show("Ce n'est pas un bouton de souris (MouseLeft, MouseRight, MouseMiddle, Mouse4, Mouse5).",
+                "Bouton invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        return true;
     }
 
     private static string Ask(string prompt, string title, string defaultValue = "") =>
         Microsoft.VisualBasic.Interaction.InputBox(prompt, title, defaultValue);
 
-    // ---------------------------------------------------------------- enregistrement et raccourcis
+    // ---------------------------------------------------------------- enregistrement
 
     private void Save_Click(object sender, RoutedEventArgs e) => Save();
 
@@ -260,46 +383,82 @@ public partial class MainWindow : Window
         }
 
         SetDirty(false);
-        List<string> problems = RegisterHotkeys();
-        ShowStatus(problems.Count == 0
-            ? "Macros enregistrées localement."
-            : "Macros enregistrées, mais certains raccourcis ne sont pas actifs :\n" + string.Join("\n", problems));
+        string problems = DescribeProblems();
+        ShowStatus(problems.Length == 0 ? "Macros enregistrées localement." : "Macros enregistrées.\n" + problems);
         return true;
     }
 
-    /// <summary>(Ré)enregistre l'arrêt d'urgence et les raccourcis des macros ; renvoie les problèmes rencontrés.</summary>
-    private List<string> RegisterHotkeys()
+    // ---------------------------------------------------------------- déclencheurs
+
+    /// <summary>
+    /// Recalcule tous les déclencheurs d'après les macros actives. Appelé à chaque changement :
+    /// le moteur est purement logiciel, donc aucun risque de « refus » par Windows.
+    /// </summary>
+    private void RebuildBindings()
     {
-        _hotkeys?.Dispose();
-        var hotkeys = new HotkeyService(this);
-        _hotkeys = hotkeys;
+        _engine.ClearBindings();
+        var used = new HashSet<KeyChord>(); // comparés par combinaison : « Ctrl+Alt+M » = « alt+ctrl+m »
 
-        var problems = new List<string>();
-        var usedChords = new HashSet<KeyChord>(); // comparés par combinaison : « Ctrl+Alt+M » = « alt+ctrl+m »
-
-        Bind(StopShortcut, "Arrêt d'urgence", _runner.Stop);
-        foreach (MacroDefinition macro in _macros.Where(m => !string.IsNullOrWhiteSpace(m.Shortcut)))
+        // Arrêt d'urgence : toujours actif, même quand tout est en pause.
+        if (KeyChord.TryParse(StopShortcut, isTrigger: true, out KeyChord? stop, out _))
         {
-            Bind(macro.Shortcut, $"« {macro.Name} »", () => _ = RunMacroAsync(macro));
+            used.Add(stop);
+            _engine.Add(stop, swallow: true, isEnabled: () => true, triggered: () => Dispatch(stop, swallow: true, _runner.Stop));
         }
 
-        return problems;
-
-        void Bind(string shortcut, string label, Action action)
+        foreach (MacroDefinition macro in _macros)
         {
-            if (!KeyChord.TryParse(shortcut, requireModifier: true, out KeyChord? chord, out string error))
+            macro.Problem = null;
+
+            // Une macro désactivée ne réserve pas son raccourci : une autre peut l'utiliser.
+            if (!macro.Enabled || string.IsNullOrWhiteSpace(macro.Shortcut)) continue;
+
+            if (!KeyChord.TryParse(macro.Shortcut, isTrigger: true, out KeyChord? chord, out string error))
             {
-                problems.Add($"{label} : {error}");
+                macro.Problem = error;
+                continue;
             }
-            else if (!usedChords.Add(chord))
+
+            if (!used.Add(chord))
             {
-                problems.Add($"{label} : « {shortcut.Trim()} » est attribué plusieurs fois (ou réservé à l'arrêt).");
+                macro.Problem = $"« {macro.Shortcut.Trim()} » est déjà utilisé par une autre macro active (ou réservé à l'arrêt d'urgence).";
+                continue;
             }
-            else if (!hotkeys.TryRegister(chord, action, out error))
-            {
-                problems.Add($"{label} : « {shortcut.Trim()} » {error}.");
-            }
+
+            MacroDefinition target = macro;
+            bool swallow = macro.SwallowTrigger;
+            _engine.Add(chord, swallow, isEnabled: () => _masterEnabled && target.Enabled,
+                triggered: () => Dispatch(chord, swallow, () => _ = RunMacroAsync(target)));
         }
+    }
+
+    /// <summary>Un résumé des macros dont le raccourci ne fonctionne pas (vide s'il n'y en a aucune).</summary>
+    private string DescribeProblems() => string.Join("\n",
+        _macros.Where(m => m.Problem is not null).Select(m => $"« {m.Name} » : {m.Problem}"));
+
+    /// <summary>
+    /// Appelé depuis le hook : Windows retire un hook qui met plus de ~300 ms à répondre, donc on
+    /// rend la main tout de suite et le vrai travail est fait juste après, sur le thread d'interface.
+    /// </summary>
+    private void Dispatch(KeyChord chord, bool swallow, Action action)
+    {
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            // Touche bloquée + Alt/Win tenu : sans masque, leur relâchement ouvrirait un menu.
+            if (swallow && (chord.Modifiers & (KeyModifiers.Alt | KeyModifiers.Win)) != KeyModifiers.None)
+            {
+                try
+                {
+                    KeyboardSimulator.MaskMenuKey();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Le masque est un confort : s'il échoue, on lance quand même la macro.
+                }
+            }
+
+            action();
+        });
     }
 
     // ---------------------------------------------------------------- exécution
@@ -315,6 +474,7 @@ public partial class MainWindow : Window
     {
         if (_runner.IsRunning) return;
 
+        macro.IsRunning = true; // le voyant clignote en orange
         try
         {
             await _runner.RunAsync(macro, countdownSeconds, remaining =>
@@ -328,6 +488,10 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ShowStatus($"Échec : {ex.Message}");
+        }
+        finally
+        {
+            macro.IsRunning = false;
         }
     }
 }

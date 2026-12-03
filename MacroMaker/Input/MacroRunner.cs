@@ -57,12 +57,18 @@ public sealed class MacroRunner
                 break;
 
             case ActionKind.Key:
-                if (!KeyChord.TryParse(action.Value, requireModifier: false, out KeyChord? chord, out string error))
+            case ActionKind.Mouse:
+                if (!KeyChord.TryParse(action.Value, isTrigger: false, out KeyChord? chord, out string error))
                 {
                     throw new InvalidOperationException($"Action « {action.Value} » : {error}");
                 }
 
-                KeyboardSimulator.PressKey(chord);
+                if (action.Kind == ActionKind.Mouse && !chord.IsMouse)
+                {
+                    throw new InvalidOperationException($"Action « {action.Value} » : ce n'est pas un bouton de souris.");
+                }
+
+                KeyboardSimulator.Press(chord);
                 break;
 
             case ActionKind.Pause:

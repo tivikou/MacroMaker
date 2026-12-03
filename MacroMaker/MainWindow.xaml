@@ -2,12 +2,12 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="MacroMaker"
-        Width="1040" Height="680" MinWidth="800" MinHeight="520"
+        Width="1100" Height="780" MinWidth="860" MinHeight="600"
         Background="#F4F6FA">
 
   <Grid Margin="22">
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="300"/>
+      <ColumnDefinition Width="320"/>
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
     <Grid.RowDefinitions>
@@ -15,14 +15,23 @@
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
 
-    <!-- En-tête -->
-    <StackPanel Grid.ColumnSpan="2" Margin="0,0,0,16">
-      <TextBlock Text="MacroMaker" FontSize="28" FontWeight="Bold"/>
-      <TextBlock Text="Créez des raccourcis simples, enregistrés uniquement sur cet ordinateur."
-                 Foreground="#586174"/>
-    </StackPanel>
+    <!-- En-tête : titre + bouton général -->
+    <Grid Grid.ColumnSpan="2" Margin="0,0,0,16">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <StackPanel>
+        <TextBlock Text="MacroMaker" FontSize="28" FontWeight="Bold"/>
+        <TextBlock Text="Créez des raccourcis simples, enregistrés uniquement sur cet ordinateur."
+                   Foreground="#586174"/>
+      </StackPanel>
+      <Button x:Name="MasterButton" Grid.Column="1" Padding="16,9" VerticalAlignment="Center"
+              Click="Master_Click"
+              ToolTip="Suspend ou réactive le déclenchement de toutes les macros. L'arrêt d'urgence reste toujours actif."/>
+    </Grid>
 
-    <!-- Colonne de gauche : liste des macros -->
+    <!-- Colonne de gauche : liste des macros avec leur voyant -->
     <Border Grid.Row="1" Background="White" CornerRadius="10" Padding="12" Margin="0,0,16,0">
       <DockPanel>
         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal">
@@ -30,35 +39,106 @@
           <Button Content="Dupliquer" Click="Duplicate_Click"/>
           <Button Content="Supprimer" Click="Delete_Click"/>
         </StackPanel>
+
+        <!-- Légende des voyants -->
+        <WrapPanel DockPanel.Dock="Bottom" Margin="4,8,0,6" TextBlock.FontSize="11" TextBlock.Foreground="#667085">
+          <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+            <Ellipse Width="9" Height="9" Fill="#12B76A" Margin="0,0,4,0"/><TextBlock Text="prête"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+            <Ellipse Width="9" Height="9" Fill="#98A2B3" Margin="0,0,4,0"/><TextBlock Text="désactivée"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+            <Ellipse Width="9" Height="9" Fill="#F79009" Margin="0,0,4,0"/><TextBlock Text="en cours"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+            <Ellipse Width="9" Height="9" Fill="#FEC84B" Margin="0,0,4,0"/><TextBlock Text="en pause"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+            <Ellipse Width="9" Height="9" Fill="#F04438" Margin="0,0,4,0"/><TextBlock Text="problème"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,10,2">
+            <Ellipse Width="9" Height="9" Fill="Transparent" Stroke="#98A2B3" StrokeThickness="1.5" Margin="0,0,4,0"/><TextBlock Text="sans raccourci"/>
+          </StackPanel>
+        </WrapPanel>
+
         <ListBox x:Name="MacroList"
                  AutomationProperties.Name="Liste des macros"
-                 DisplayMemberPath="Name"
-                 SelectionChanged="MacroList_SelectionChanged"/>
+                 HorizontalContentAlignment="Stretch"
+                 SelectionChanged="MacroList_SelectionChanged">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid Margin="2,3">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Ellipse Style="{StaticResource StateDot}" Margin="0,0,10,0" ToolTip="{Binding StateText}"/>
+                <StackPanel Grid.Column="1">
+                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding Shortcut}" FontSize="11" Foreground="#667085" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <!-- Interrupteur direct : active ou désactive la macro sans ouvrir ses détails -->
+                <CheckBox Grid.Column="2" VerticalAlignment="Center" Margin="8,0,0,0"
+                          IsChecked="{Binding Enabled, Mode=TwoWay}"
+                          ToolTip="Activer ou désactiver cette macro"
+                          AutomationProperties.Name="Macro activée"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
       </DockPanel>
     </Border>
 
     <!-- Colonne de droite : détails de la macro sélectionnée -->
     <Border Grid.Row="1" Grid.Column="1" Background="White" CornerRadius="10" Padding="22">
       <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel>
+        <StackPanel x:Name="DetailsPanel">
           <TextBlock Text="Détails de la macro" FontSize="20" FontWeight="SemiBold"/>
+
+          <!-- Activation + état -->
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <ToggleButton IsChecked="{Binding Enabled, Mode=TwoWay}" Padding="14,8" Margin="0,0,14,0"
+                          AutomationProperties.Name="Activer ou désactiver la macro">
+              <ToggleButton.Style>
+                <Style TargetType="ToggleButton">
+                  <Setter Property="Content" Value="○  Macro désactivée"/>
+                  <Style.Triggers>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter Property="Content" Value="●  Macro activée"/>
+                      <Setter Property="Foreground" Value="#067647"/>
+                    </Trigger>
+                  </Style.Triggers>
+                </Style>
+              </ToggleButton.Style>
+            </ToggleButton>
+            <Ellipse Style="{StaticResource StateDot}" Margin="0,0,8,0"/>
+            <TextBlock Text="{Binding StateText}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="460"/>
+          </StackPanel>
 
           <TextBlock Text="Nom" Margin="0,14,0,3"/>
           <TextBox x:Name="NameBox" Padding="8"
                    AutomationProperties.Name="Nom de la macro"
                    TextChanged="Edit_Changed"/>
 
-          <TextBlock Text="Raccourci global (ex. Ctrl+Alt+M) — actif après Enregistrer" Margin="0,12,0,3"/>
+          <TextBlock Text="Raccourci global" Margin="0,12,0,3"/>
           <TextBox x:Name="ShortcutBox" Padding="8"
                    AutomationProperties.Name="Raccourci global"
                    TextChanged="Edit_Changed"/>
+          <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="#667085" TextWrapping="Wrap"
+                     Text="Exemples : Ctrl+Alt+M · Shift (modificateur seul) · MouseMiddle · Mouse4 · Ctrl+MouseLeft. Appliqué dès la saisie ; les raccourcis sont suspendus pendant que vous écrivez ici."/>
 
-          <TextBlock Text="Actions (uniquement touches, texte et pauses)" Margin="0,16,0,6" FontWeight="SemiBold"/>
-          <ListBox x:Name="ActionList" Height="210" AutomationProperties.Name="Actions de la macro"/>
+          <CheckBox Margin="0,10,0,0" IsChecked="{Binding SwallowTrigger, Mode=TwoWay}"
+                    Content="Bloquer la touche du raccourci (elle n'est pas transmise à l'application)"/>
+
+          <TextBlock Text="Actions (touches, texte, souris et pauses)" Margin="0,16,0,6" FontWeight="SemiBold"/>
+          <ListBox x:Name="ActionList" Height="190" AutomationProperties.Name="Actions de la macro"/>
 
           <WrapPanel>
             <Button Content="＋ Touche" Click="AddKey_Click"/>
             <Button Content="＋ Texte" Click="AddText_Click"/>
+            <Button Content="＋ Souris" Click="AddMouse_Click"/>
             <Button Content="＋ Pause" Click="AddPause_Click"/>
             <Button Content="Monter" Click="Up_Click"/>
             <Button Content="Descendre" Click="Down_Click"/>
@@ -79,7 +159,7 @@
           <TextBlock x:Name="StatusText" Margin="4,12,0,0" TextWrapping="Wrap" Foreground="#475467"/>
 
           <TextBlock Margin="0,18,0,0" TextWrapping="Wrap" Foreground="#687386"
-                     Text="Aucune commande n'est lancée directement, mais une macro envoie des touches (par exemple Win+R puis du texte) : n'exécutez que des macros de confiance. Les textes sont enregistrés en clair : n'y mettez pas de mot de passe. Les raccourcis globaux sont enregistrés par Windows ; une combinaison déjà utilisée peut être refusée. La saisie peut échouer dans une application exécutée en administrateur."/>
+                     Text="Aucune commande n'est lancée directement, mais une macro envoie des touches et des clics (par exemple Win+R puis du texte) : n'exécutez que des macros de confiance. Les textes sont enregistrés en clair : n'y mettez pas de mot de passe. Un modificateur seul se déclenche dès qu'il est pressé, donc aussi au début de ses combinaisons habituelles (Ctrl+C…). La saisie peut échouer dans une application exécutée en administrateur."/>
         </StackPanel>
       </ScrollViewer>
     </Border>
